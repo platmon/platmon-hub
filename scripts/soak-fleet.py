@@ -71,6 +71,10 @@ def run(args):
             worker.start();processes.append(worker)
             if not reader.poll(30): raise RuntimeError('Hub startup timeout')
             port=reader.recv()
+            # Hub's measured run starts when it sends the port and its server stops `seconds` later;
+            # waiting for history below does not extend it. End the load on Hub's clock, not after
+            # readiness, or a slow start leaves reads hitting a Hub that is shutting down (#84).
+            hub_began=time.monotonic()
             # Measure only once the history writer has opened and migrated a new database: before
             # that, History answers 503 history_unavailable, which is startup, not load (#50).
             ready_by=time.monotonic()+30
@@ -85,7 +89,7 @@ def run(args):
             if args.ready_file: write_json(Path(args.ready_file),dict(port=port))
             began=time.monotonic()
             deadline=began+args.seconds+45
-            load_until=began+args.seconds-.5
+            load_until=hub_began+args.seconds-.5
             next_request=began+2
             timings={key:deque(maxlen=20000) for key in ('api_ms','history_ms')}
             failures={}
