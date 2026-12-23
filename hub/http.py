@@ -1,5 +1,6 @@
 """Loopback-default read-only Hub JSON endpoints."""
 
+import ipaddress
 import json
 import logging
 import socket
@@ -35,16 +36,34 @@ ASSETS = {
 }
 
 
+def host_allowed(host, listed=()):
+    """Whether a listener beyond loopback answers this Host name: none, an IP address, localhost, this
+    computer's name (also with .local) or a listed one ("*" accepts all). A browser sends any other name
+    only if someone pointed it here, which is what a DNS rebinding page does."""
+    if not host or '*' in listed:
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    host, own = host.rstrip('.').lower(), socket.gethostname().rstrip('.').lower()
+    return (host == 'localhost' or bool(own) and host in (own, own + '.local') or
+            host in [name.rstrip('.').lower() for name in listed])
+
+
 class HubServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, fleet, admin=None):
+    def __init__(self, address, fleet, admin=None, allowed_hosts=()):
         if admin is not None and (address[0] != '127.0.0.1' or fleet.watcher is None or
                 fleet.watcher.path.resolve() != admin.registry_path):
             raise ValueError('web registry administration requires loopback and the same active registry watcher')
         self.export_slot = threading.BoundedSemaphore(1)
         self.admin = admin
+        # The bind name itself is a name of this computer.
+        self.allowed_hosts = (address[0],) + tuple(allowed_hosts)
         self.admin_budget = RequestBudget(rate=0.2, burst=5)
         self.fleet = fleet
         self.request_budget = RequestBudget()
@@ -147,8 +166,12 @@ class HubHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._reply(400, {'error': 'invalid_request'})
             return None
-        # A loopback listener must not answer a browser rebinding an arbitrary domain.
-        if self.server.server_address[0] in ('127.0.0.1', '::1') and host not in ('127.0.0.1', 'localhost', '::1'):
+        # Never answer a browser whose page rebound an arbitrary domain to this address.
+        if self.server.server_address[0] in ('127.0.0.1', '::1'):
+            trusted = host in ('127.0.0.1', 'localhost', '::1')
+        else:
+            trusted = host_allowed(host, self.server.allowed_hosts)
+        if not trusted:
             self._reply(403, {'error': 'untrusted_host'})
             return None
         if path.scheme or path.netloc:

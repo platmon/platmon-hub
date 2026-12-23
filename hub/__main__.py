@@ -27,12 +27,10 @@ def tcp_port(value):
     return port
 
 
-def bind_hub(bind, port, fleet, admin=None):
+def bind_hub(bind, port, fleet, admin=None, allowed_hosts=()):
     """Fail closed and explain local bind conflicts; never select another port."""
     try:
-        if admin is None:
-            return HubServer((bind, port), fleet)
-        return HubServer((bind, port), fleet, admin=admin)
+        return HubServer((bind, port), fleet, admin=admin, allowed_hosts=allowed_hosts)
     except socket.gaierror:
         raise SystemExit(
             f"platmon-hub: cannot listen on {bind}:{port}: the bind address is not a local "
@@ -115,6 +113,8 @@ def main(argv=None):
     parser.add_argument("--log-file", help="optional UTF-8 rotating local log file")
     parser.add_argument("--nodes", required=True, help="path to explicitly managed node registry JSON")
     parser.add_argument("--bind", default="127.0.0.1", help="Hub bind address; loopback by default")
+    parser.add_argument("--allowed-host", action="append", default=[], metavar="NAME",
+                        help="also answer requests for this DNS name when --bind is not loopback (repeatable; * accepts any name)")
     parser.add_argument("--port", type=tcp_port, default=9787, help="Hub TCP listen port (default: 9787)")
     parser.add_argument("--web-admin", action="store_true", help="enable device management for trusted local users (loopback only)")
     parser.add_argument("--alerts", help="local alert rules JSON (requires history)")
@@ -181,7 +181,7 @@ def main(argv=None):
     fleet = Fleet(nodes, history=history, registry_path=None if args.no_registry_reload else args.nodes, alert_rules=alert_rules,
                   alert_webhook=alert_webhook)
     try:
-        server = bind_hub(args.bind, args.port, fleet, admin=admin)
+        server = bind_hub(args.bind, args.port, fleet, admin=admin, allowed_hosts=args.allowed_host)
     except BaseException:
         # A failed bind must not strand an unstarted thread pool.
         fleet.close()

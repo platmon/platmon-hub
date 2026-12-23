@@ -38,7 +38,9 @@ approved interface, DNS, certificate and firewall. Use a trusted certificate cha
 restricted private-key/password-file permissions and a strong supported password
 hash. Never store credentials in source control, URLs or Hub config. Protect all
 paths, including assets, health and history. Rewrite upstream Host to the loopback
-origin; the Hub rejects arbitrary Host names on loopback to reduce DNS rebinding.
+origin; the Hub rejects arbitrary Host names on loopback to reduce DNS rebinding. On
+another `--bind` it accepts IP addresses, this computer's own name and the names given with
+[`--allowed-host`](configuration.md), and refuses the rest with 403 `untrusted_host`.
 Reject `/api/admin/` routes and strip upstream X-Platmon-Admin as in the example.
 Strip upstream Authorization/Cookie; do not trust client-provided identity headers.
 Use `nginx -t` before reload. Proxy and Hub ports must not provide an authentication
