@@ -214,50 +214,59 @@ class Fleet:
         """One active request chain per node, globally bounded and fair."""
         cursor = 0
         while not self._stop.is_set():
-            now = self.clock()
-            with self._registry_lock:
-                for key, (future, kind, state) in list(self._active.items()):
-                    if future.done():
-                        node_id = key[0] if kind == 'replay' else key
-                        try:
-                            future.result()
-                        except Exception:
-                            LOG.exception('poll worker unexpectedly raised node_id=%s', node_id)
-                        del self._active[key]
-                        if kind == 'replay' or not self._current(node_id, state):
-                            continue
-                        period = self.core_interval if kind == 'core' else self.observations_interval
-                        details = state.snapshot(include_details=False)
-                        if kind == 'core' and details['core_error'] == 'transport':
-                            period = min(60.0, period * (2 ** min(details['consecutive_transport_failures'], 4)))
-                        elif kind == 'observations' and details['optional_error'] is not None:
-                            period = min(60.0, period * 2)
-                        self._due[node_id][kind] = self.clock()+period+random.uniform(0, min(0.5,period*0.1))
-                ids = [key for key, state in self.nodes.items() if state.node.enabled]
-                if ids:
+            try:
+                cursor = self._schedule_once(cursor)
+            except Exception:  # one node's failure must not end polling for the fleet
+                LOG.exception('poll scheduling failed')
+                self._stop.wait(1)
+            self._stop.wait(0.05)
+
+    def _schedule_once(self, cursor):
+        now = self.clock()
+        with self._registry_lock:
+            for key, (future, kind, state) in list(self._active.items()):
+                if future.done():
+                    node_id = key[0] if kind == 'replay' else key
+                    try:
+                        future.result()
+                    except Exception:
+                        LOG.exception('poll worker unexpectedly raised node_id=%s', node_id)
+                    del self._active[key]
+                    if kind == 'replay' or not self._current(node_id, state):
+                        continue
+                    period = self.core_interval if kind == 'core' else self.observations_interval
+                    self._due[node_id][kind] = self.clock()+period  # kept if the snapshot below fails
+                    details = state.snapshot(include_details=False)
+                    if kind == 'core' and details['core_error'] == 'transport':
+                        period = min(60.0, period * (2 ** min(details['consecutive_transport_failures'], 4)))
+                    elif kind == 'observations' and details['optional_error'] is not None:
+                        period = min(60.0, period * 2)
+                    self._due[node_id][kind] = self.clock()+period+random.uniform(0, min(0.5,period*0.1))
+            ids = [key for key, state in self.nodes.items() if state.node.enabled]
+            if ids:
+                for offset in range(len(ids)):
+                    if len(self._active) >= self.max_concurrency: break
+                    node_id = ids[(cursor+offset) % len(ids)]
+                    if node_id in self._active: continue
+                    due = self._due[node_id]
+                    kind = min(due, key=due.get)
+                    if due[kind] <= now:
+                        fn = self.core_once if kind == 'core' else self.observations_once
+                        state = self.nodes[node_id]
+                        self._active[node_id] = (self._pool.submit(fn, node_id, state), kind, state)
+                # Only spare slots after all currently due live work is admitted. Replay
+                # holds its own per-node slot so a live poll falling due mid-fetch is not delayed.
+                if self.replay is not None:
                     for offset in range(len(ids)):
                         if len(self._active) >= self.max_concurrency: break
                         node_id = ids[(cursor+offset) % len(ids)]
-                        if node_id in self._active: continue
-                        due = self._due[node_id]
-                        kind = min(due, key=due.get)
-                        if due[kind] <= now:
-                            fn = self.core_once if kind == 'core' else self.observations_once
-                            state = self.nodes[node_id]
-                            self._active[node_id] = (self._pool.submit(fn, node_id, state), kind, state)
-                    # Only spare slots after all currently due live work is admitted. Replay
-                    # holds its own per-node slot so a live poll falling due mid-fetch is not delayed.
-                    if self.replay is not None:
-                        for offset in range(len(ids)):
-                            if len(self._active) >= self.max_concurrency: break
-                            node_id = ids[(cursor+offset) % len(ids)]
-                            if node_id in self._active or (node_id, 'replay') in self._active: continue
-                            state = self.nodes[node_id]
-                            job = self.replay.ready(node_id, state)
-                            if job is not None:
-                                self._active[node_id, 'replay'] = (self._pool.submit(self.replay_once, node_id, state, *job), 'replay', state)
-                    cursor = (cursor+1) % len(ids)
-            self._stop.wait(0.05)
+                        if node_id in self._active or (node_id, 'replay') in self._active: continue
+                        state = self.nodes[node_id]
+                        job = self.replay.ready(node_id, state)
+                        if job is not None:
+                            self._active[node_id, 'replay'] = (self._pool.submit(self.replay_once, node_id, state, *job), 'replay', state)
+                cursor = (cursor+1) % len(ids)
+        return cursor
 
     def start(self):
         if self._started:

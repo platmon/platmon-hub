@@ -191,6 +191,38 @@ class PollTests(unittest.TestCase):
         self.assertEqual([p for e, p in self.client.called], ["/api/status", "/api/stats", "/api/observations"])
         self.assertEqual(self.fleet.get_node(NODE_ID)["headline"], "live")
 
+    def test_extreme_numbers_from_one_agent_leave_every_view_and_schedule_working(self):
+        # what protocol.decode_json refuses, handed over directly: the projection must hold by itself
+        for huge in (10**400, 1.7e308):
+            with self.subTest(huge=type(huge).__name__):
+                document = stats()
+                document.update(cpu=[{"usage": huge}], memory={"used": huge, "total": huge},
+                                disk={"used": 1e308, "total": 1.5e308}, temperature={"a": huge})
+                self.client.handlers["/api/stats"] = document
+                self.fleet.core_once(NODE_ID)
+                overview = self.fleet.list_nodes()[0]["overview"]
+                self.assertEqual(set(overview.values()), {None})
+                json.dumps(self.fleet.list_nodes(), allow_nan=False)
+                self.assertEqual(self.fleet.get_node(NODE_ID)["headline"], "live")
+
+    def test_scheduler_outlives_an_unexpected_failure(self):
+        other = Node(str(uuid.uuid4()), "Pi", "http://192.0.2.2:9797")
+        fleet = Fleet([self.node, other], client=self.client, core_interval=0.05, observations_interval=60)
+        broken = fleet.nodes[NODE_ID]
+        original = broken.snapshot
+        polled = lambda: sum(endpoint == other.endpoint and path == "/api/stats" for endpoint, path in self.client.called)
+        def fail(**kwargs):
+            if threading.current_thread().name == "hub-scheduler": raise RuntimeError("snapshot")
+            return original(**kwargs)
+        with patch.object(broken, "snapshot", side_effect=fail), self.assertLogs("hub.runtime", "ERROR"):
+            fleet.start()
+            try:
+                deadline = time.monotonic() + 10
+                while polled() < 3 and time.monotonic() < deadline: time.sleep(0.02)
+            finally:
+                fleet.close()
+        self.assertGreaterEqual(polled(), 3)
+
     def test_status_not_ready_skips_stats(self):
         self.client.handlers["/api/status"] = st("stale")
         self.fleet.core_once(NODE_ID)
@@ -336,6 +368,37 @@ class HttpAgentClientTests(unittest.TestCase):
         with self.assertRaises(protocol.ProtocolFailure): client.get(self.endpoint, "/api/stats", 2)
         with self.assertRaises(protocol.ProtocolFailure): client.get(self.endpoint, "/api/status", 2)
         with self.assertRaises(protocol.ProtocolFailure): client.get(self.endpoint, "/api/observations", 2)
+
+    def test_numbers_beyond_any_agent_value_are_refused(self):
+        for text in (b"1" + b"0" * 400, b"-1" + b"0" * 64, b"1e999", b"-1e999"):
+            with self.subTest(text=text[:8]), self.assertRaises(protocol.ProtocolFailure):
+                protocol.decode_json(b'{"value":' + text + b"}")
+        largest = 2**128 - 1  # platmon's widest counter
+        self.assertEqual(protocol.decode_json(b'{"a":%d,"b":-1.5e3}' % largest), {"a": largest, "b": -1500.0})
+
+    def test_a_trickling_response_ends_at_the_total_deadline(self):
+        import socket
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        for start in (b"HTTP/1.0 200 OK\r\nX-Slow: ", b"HTTP/1.0 200 OK\r\nContent-Length: 100000\r\n\r\n"):
+            def trickle():
+                connection = listener.accept()[0]
+                with connection:
+                    try:
+                        connection.sendall(start)
+                        while True:
+                            connection.sendall(b" ")
+                            time.sleep(0.05)
+                    except OSError:
+                        pass
+            sender = threading.Thread(target=trickle, daemon=True)
+            sender.start()
+            client = protocol.HttpAgentClient(total_seconds=0.5)
+            began = time.monotonic()
+            with self.subTest(start=start[:30]), self.assertRaises(protocol.TransportFailure):
+                client.get("http://127.0.0.1:%d" % listener.getsockname()[1], "/api/status", 2)
+            self.assertLess(time.monotonic() - began, 2)
+            sender.join(2)
 
     def test_optional_404_is_unsupported_but_core_404_is_error(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
