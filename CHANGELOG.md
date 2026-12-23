@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Security**: one Agent's answer can no longer stop polling for the whole fleet. Numbers beyond
+  what any Agent reports (integers over 64 digits, floats that overflow) make that Agent's response
+  invalid, and an unexpected failure for one node no longer ends the scheduler.
+- **Security**: with a `--bind` other than loopback, Hub now checks the `Host` header, so a web page
+  elsewhere cannot read the fleet through a name pointed at Hub (DNS rebinding). IP addresses,
+  `localhost` and this computer's name (also with `.local`) are accepted. **If you open Hub by another
+  DNS name, add `--allowed-host NAME`**; requests for unlisted names get 403 `untrusted_host`.
+- **Security**: an Agent's whole response must arrive within 10 s (30 s for a replay page), so an Agent
+  that sends a byte at a time is reported as a transport failure instead of holding a poll worker.
+
 ## 1.2.0 — 2026-11-15
 
 Reads what platmon 1.4.0–1.8.2 added: the Agent contract's baseline moves to platmon v1.8.2, the

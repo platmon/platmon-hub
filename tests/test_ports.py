@@ -28,7 +28,7 @@ class PortPolicyTests(unittest.TestCase):
         self.assertIn("127.0.0.1:9787", str(cm.exception))
         self.assertIn("already in use", str(cm.exception))
         self.assertIn("--port", str(cm.exception))
-        server.assert_called_once_with(("127.0.0.1", 9787), fleet)
+        server.assert_called_once_with(("127.0.0.1", 9787), fleet, admin=None, allowed_hosts=())
 
     def test_windows_permission_or_reservation_error(self):
         fleet = mock.Mock()

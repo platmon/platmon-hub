@@ -10,6 +10,7 @@ for service accounts and filesystem permissions.
 | --- | --- |
 | `--nodes PATH` | Required strict JSON registry |
 | `--bind ADDRESS` | `127.0.0.1`; retain loopback behind an authenticated proxy. IPv6 literals such as `::1` are supported |
+| `--allowed-host NAME` | None; repeatable. With a non-loopback `--bind`, Hub answers requests addressed to an IP address, `localhost` or this computer's name (also with `.local`); list any other DNS name it is reached by. `*` accepts every name and turns the DNS rebinding protection off |
 | `--port PORT` | `9787`; fixed integer 1–65535, no automatic fallback |
 | `--history-db PATH` | Disabled unless supplied; local SQLite database |
 | `--raw-capture` | Disabled; opt-in replay persistence, requires history and explicit raw retention/quota |

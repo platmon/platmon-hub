@@ -1,6 +1,5 @@
 """Per-node projection: upstream state, transport, freshness and optional groups."""
 
-import math
 import time
 from datetime import datetime, timezone
 from threading import RLock
@@ -16,7 +15,9 @@ LOW_LEVELS = ("battery", "wifi")
 
 
 def _finite(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    # Bounded below the float limit: sums and percentages of accepted values stay finite too, and an
+    # integer no float can hold is refused instead of raising OverflowError.
+    return type(value) in (int, float) and abs(value) < 1e300
 
 
 def _levels(status):

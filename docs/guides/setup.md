@@ -101,7 +101,8 @@ The Hub calls only three fixed GET paths: `/api/status` (schema 1), `/api/stats`
 | --- | --- |
 | Core polling | 5 s after previous completed core poll |
 | Observation polling | 10 s after previous completed observation poll (best-effort) |
-| Status / stats / observations I/O timeout | 2 / 2 / 3 s (socket timeout, not strict DNS deadline) |
+| Status / stats / observations I/O timeout | 2 / 2 / 3 s without data (socket timeout, not strict DNS deadline) |
+| Whole agent response | At most 10 s; 30 s for a replay page |
 | Concurrent node operations | At most 16; one in-flight operation per node |
 | Maximum agent response body | 512 KiB per request |
 | Offline rule | Two consecutive core transport failures; a valid status resets count |

@@ -1,8 +1,10 @@
 """platmon v1.0.0–v1.8.2 endpoint validation and bounded GET."""
 
+import http.client
 import json
 import math
 import socket
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlencode
@@ -57,10 +59,25 @@ def unique_object(pairs):
     return result
 
 
+def _integer(text):
+    # platmon's largest integers have 39 digits (128-bit); one of more than 308 does not fit a float.
+    if len(text) > 64:
+        raise ValueError('integer out of range')
+    return int(text)
+
+
+def _float(text):
+    value = float(text)
+    if not math.isfinite(value):  # 1e999 parses as infinity
+        raise ValueError('number out of range')
+    return value
+
+
 def decode_json(content, strict_keys=False):
     # Duplicate-key rejection is limited to replay; Live keeps its released parsing.
     try:
         return json.loads(content.decode('utf-8'), object_pairs_hook=unique_object if strict_keys else None,
+                          parse_int=_integer, parse_float=_float,
                           parse_constant=lambda name: (_ for _ in ()).throw(ValueError('non-finite JSON token')))
     except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise ProtocolFailure('invalid JSON') from exc
@@ -130,12 +147,45 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ProtocolFailure("redirect disallowed")
 
 
-class HttpAgentClient:
-    """Fixed GET-only paths; bounded response size; no redirects or auto proxy."""
+class _DeadlineSocket(socket.socket):
+    """A connected socket whose reads all end by one deadline, on top of the timeout of each."""
 
-    def __init__(self, max_bytes=512 * 1024):
+    def recv_into(self, *args, **kwargs):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout('response deadline exceeded')
+        self.settimeout(min(self.read_timeout, left))
+        return super().recv_into(*args, **kwargs)
+
+
+class _DeadlineConnection(http.client.HTTPConnection):
+    def __init__(self, host, *, total_seconds, **kwargs):
+        super().__init__(host, **kwargs)
+        self.total_seconds = total_seconds
+
+    def connect(self):
+        super().connect()
+        plain = self.sock
+        self.sock = _DeadlineSocket(plain.family, plain.type, plain.proto, fileno=plain.detach())
+        self.sock.settimeout(self.timeout)
+        self.sock.read_timeout = self.timeout
+        self.sock.deadline = time.monotonic() + self.total_seconds
+
+
+class _DeadlineHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_DeadlineConnection, req, total_seconds=req.total_seconds)
+
+
+class HttpAgentClient:
+    """Fixed GET-only paths; bounded response size and time; no redirects or auto proxy."""
+
+    def __init__(self, max_bytes=512 * 1024, total_seconds=10, replay_total_seconds=30):
         self.max_bytes = max_bytes
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        # A request's deadline bounds each wait for data; these bound the whole response, so that an
+        # Agent sending a byte at a time cannot keep a poll worker.
+        self.total_seconds, self.replay_total_seconds = total_seconds, replay_total_seconds
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(), _DeadlineHandler())
 
     def get(self, endpoint, path, deadline):
         if path not in ("/api/status", "/api/stats", "/api/observations"):
@@ -155,6 +205,7 @@ class HttpAgentClient:
 
     def _get(self, endpoint, path, deadline, max_bytes, replay=False):
         request = urllib.request.Request(endpoint + path, method="GET", headers={"Accept": "application/json", "Cache-Control": "no-store"})
+        request.total_seconds = self.replay_total_seconds if replay else self.total_seconds
         try:
             with self.opener.open(request, timeout=deadline) as response:
                 if response.status != 200:
