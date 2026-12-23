@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.3.0 — 2026-12-24
+
+A security release: upgrade every Hub. One change can need action: a Hub started with a `--bind` other
+than loopback and opened by a DNS name needs `--allowed-host NAME`. The default loopback start is not
+affected. The Hub HTTP API stays schema 1 and SQLite stays schema 9, so upgrading needs no migration.
+Agents from platmon 1.0.0 on remain supported.
+
 - **Security**: one Agent's answer can no longer stop polling for the whole fleet. Numbers beyond
   what any Agent reports (integers over 64 digits, floats that overflow) make that Agent's response
   invalid, and an unexpected failure for one node no longer ends the scheduler.
