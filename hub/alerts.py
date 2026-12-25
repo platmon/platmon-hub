@@ -13,14 +13,14 @@ from .history.projector import PRESSURE_COLUMNS, EventRecord
 # A low reading is the bad one for these: warning at or above critical, compared at or below, in (floor, ceiling).
 LOW_METRICS = {'battery_percent': (0, 100), 'wifi_signal_dbm': (-120, 0)}
 # Evidence from an optional observation group, which has its own freshness, not core's.
-OBSERVED = ('probe_failure_percent',) + tuple(LOW_METRICS)
+OBSERVED = ('probe_failure_percent', 'filesystem_percent') + tuple(LOW_METRICS)
 METRICS = ('cpu_percent', 'memory_percent', 'disk_percent', 'hottest_c', 'gpu_percent', 'npu_percent',
-           'probe_failure_percent') + tuple(LOW_METRICS) + PRESSURE_COLUMNS
+           'probe_failure_percent', 'filesystem_percent') + tuple(LOW_METRICS) + PRESSURE_COLUMNS
 CONDITIONS = METRICS + ('offline', 'stale', 'optional_error')
 STATES = ('Normal', 'Pending', 'Active', 'Recovering', 'Resolved')
 # A rule for one of these may leave out warning and critical: each node then uses its Agent's /api/status levels.
 AGENT_LEVELS = {'cpu_percent': 'cpu', 'gpu_percent': 'gpu', 'memory_percent': 'memory', 'disk_percent': 'filesystem',
-                'hottest_c': 'temperature', 'battery_percent': 'battery', 'wifi_signal_dbm': 'wifi'}
+                'filesystem_percent': 'filesystem', 'hottest_c': 'temperature', 'battery_percent': 'battery', 'wifi_signal_dbm': 'wifi'}
 
 
 def load_config(path):

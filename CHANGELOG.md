@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add the `filesystem_percent` alert condition: the fullest of an Agent's filesystems other than its root
+  (`/home`, `/data`, a second drive), which `disk_percent` never covered. Without `warning` and `critical` it
+  uses the Agent's `filesystem` levels. Existing alert configurations are unchanged: add a rule to use it
+  (`alerts.example.json` has one). Node summaries gain the additive nullable `filesystem_percent`.
+
 ## 1.3.0 — 2026-12-24
 
 A security release: upgrade every Hub. One change can need action: a Hub started with a `--bind` other
