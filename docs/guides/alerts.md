@@ -4,7 +4,7 @@
 
 Enable with `--history-db /path/history.db --alerts /path/alerts.json`.
 Review `alerts.example.json` against each device's safe operating temperatures;
-its thresholds are examples, not hardware safety limits. Its temperature, battery and
+its thresholds are examples, not hardware safety limits. Its filesystem, temperature, battery and
 Wi-Fi rules use each Agent's own levels ([Agent levels](#agent-levels)), which are not
 safety limits either. Rules apply to all enabled nodes. Alerts stay in Hub unless the
 configuration has a [webhook](#webhook); there is no credential storage and no
@@ -13,7 +13,7 @@ Edit the local configuration and restart the Hub to change rules. Registry hot r
 remains independent. Configuration is at most 64 KiB, with at most 32 unique rules.
 
 Numeric conditions: `cpu_percent`, `memory_percent`, `disk_percent`, `hottest_c`,
-`gpu_percent`, `npu_percent`, `probe_failure_percent`, `psi_cpu_some_avg10`,
+`gpu_percent`, `npu_percent`, `probe_failure_percent`, `filesystem_percent`, `psi_cpu_some_avg10`,
 `psi_memory_some_avg10`, `psi_io_some_avg10`. Require finite `warning <= critical`;
 percentages are 0..100. Some may leave both to the Agent ([Agent levels](#agent-levels)).
 
@@ -30,6 +30,12 @@ group's own freshness, not core freshness, so it keeps being evaluated while cor
 is stale. A stale or absent group, or one with no target, is unknown. One failure in
 10 is 10%, so a warning below 10 fires on any single failure. It measures failed
 connection attempts from the agent, not packet loss on the path.
+
+`disk_percent` is the root filesystem only. `filesystem_percent` is the fullest of the
+Agent's other local filesystems (`/home`, `/data`, a second drive; on Windows every
+volume, the system drive included), from the `storage` group and following that group's
+freshness. Read-only filesystems and those without a capacity are left out. The alert gives
+the percentage, not which filesystem: the node detail's Storage table lists them all.
 
 Low conditions, where the low reading is the bad one: `battery_percent` (0..100, the
 lowest charge of the present batteries) and `wifi_signal_dbm` (-120..0, the weakest
@@ -86,8 +92,8 @@ unknown evidence explicitly. This is an operator aid, not a safety interlock.
 
 ## Agent levels
 
-A rule for `cpu_percent`, `gpu_percent`, `memory_percent`, `disk_percent`, `hottest_c`,
-`battery_percent` or `wifi_signal_dbm` may leave out both `warning` and `critical`. Each
+A rule for `cpu_percent`, `gpu_percent`, `memory_percent`, `disk_percent`, `filesystem_percent`,
+`hottest_c`, `battery_percent` or `wifi_signal_dbm` may leave out both `warning` and `critical`. Each
 node then uses the warning/critical levels its Agent reports in `/api/status` `levels`
 (`cpu`, `gpu`, `memory`, `filesystem`, `temperature`, `battery`, `wifi`): the Agent's
 `[thresholds]`, and for temperature the board default when that is empty (Jetson Orin

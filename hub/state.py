@@ -88,9 +88,24 @@ def _rows(data, key, accept, field):
     return [r[field] for r in rows if isinstance(r, dict) and accept(r) and _finite(r.get(field))] if isinstance(rows, list) else []
 
 
+def _fullest_filesystem(data):
+    """Highest used percentage among the Agent's writable filesystems; its root filesystem is disk_percent's."""
+    rows = data.get("filesystems") if data is not None else None
+    percents = []
+    for row in rows if isinstance(rows, list) else []:
+        mounts = row.get("mount_points") if isinstance(row, dict) else None
+        mounts = [m for m in mounts if isinstance(m, dict)] if isinstance(mounts, list) else []
+        if any(m.get("path") == "/" for m in mounts) or (mounts and all(m.get("read_only") is True for m in mounts)):
+            continue
+        percent = _ratio_percent({"used": row.get("used_bytes"), "total": row.get("total_bytes")}) if isinstance(row, dict) else None
+        if percent is not None:
+            percents.append(percent)
+    return max(percents) if percents else None
+
+
 def _observation_alerts(groups, elapsed_ms):
     """Worst current value per alert condition from observations; each follows its own group's freshness.
-    probe: the target with the highest failed share; battery and Wi-Fi: the lowest reading."""
+    probe: the target with the highest failed share; storage: the fullest filesystem; battery and Wi-Fi: the lowest reading."""
     ratios = [r for r in _rows(_current_data(groups, "probe", elapsed_ms), "targets", lambda t: True, "failure_ratio")
               if 0 <= r <= 1]
     charges = [c for c in _rows(_current_data(groups, "battery", elapsed_ms), "batteries",
@@ -99,6 +114,7 @@ def _observation_alerts(groups, elapsed_ms):
     signals = _rows(_current_data(groups, "wifi", elapsed_ms), "interfaces",
                     lambda i: i.get("connected") is True, "signal_dbm")
     return {"probe_failure_percent": round(100 * max(ratios), 1) if ratios else None,
+            "filesystem_percent": _fullest_filesystem(_current_data(groups, "storage", elapsed_ms)),
             "battery_percent": min(charges) if charges else None,
             "wifi_signal_dbm": min(signals) if signals else None}
 
@@ -312,7 +328,7 @@ class NodeState:
                             group["state"] = "stale"
                             obs["stale"] = True
             optional_alert_error = None
-            observed_alerts = dict.fromkeys(("probe_failure_percent", "battery_percent", "wifi_signal_dbm"))
+            observed_alerts = dict.fromkeys(("probe_failure_percent", "filesystem_percent", "battery_percent", "wifi_signal_dbm"))
             if self._optional_error is None and self._last_observations is not None:
                 observed_alerts = _observation_alerts(self._last_observations["groups"],
                                                       max(0, now - self._last_obs_tick) * 1000)

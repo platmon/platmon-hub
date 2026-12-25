@@ -31,6 +31,7 @@ group's freshness rather than core freshness for battery data.
 
 Node summaries also carry additive nullable alert evidence from current observations:
 `probe_failure_percent`, the highest `failure_ratio` × 100 among the probe targets;
+`filesystem_percent`, the highest used share among writable filesystems other than `/`;
 `battery_percent`, the lowest charge among present batteries; and `wifi_signal_dbm`,
 the weakest signal among connected Wi-Fi interfaces. Each is null when the group is
 absent, starting, stale or unsupported, or has no qualifying row.

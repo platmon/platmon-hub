@@ -141,7 +141,7 @@ class AlertTests(unittest.TestCase):
         self.assertIsNone(probe('starting'))
         self.assertIsNone(probe(targets=[]))
         self.assertIsNone(probe(targets=[{'failure_ratio': 1.5}]))
-        self.assertEqual(_observation_alerts({}, 0), dict.fromkeys(('probe_failure_percent', 'battery_percent', 'wifi_signal_dbm')))
+        self.assertEqual(_observation_alerts({}, 0), dict.fromkeys(('probe_failure_percent', 'filesystem_percent', 'battery_percent', 'wifi_signal_dbm')))
         # Battery and Wi-Fi: the lowest reading; an empty bay or ended connection is no evidence.
         observed = {'battery': group('batteries', [{'present': True, 'percent': 64}, {'present': True, 'percent': 31},
                                                    {'present': False, 'percent': 2}, {'percent': None}, {'percent': 140}]),
@@ -153,6 +153,28 @@ class AlertTests(unittest.TestCase):
         observed['wifi']['observation']['stale'] = True
         self.assertEqual(_observation_alerts(observed, 0)['battery_percent'], None)
         self.assertEqual(_observation_alerts(observed, 0)['wifi_signal_dbm'], None)
+
+    def test_fullest_filesystem_other_than_root(self):
+        from hub.state import _observation_alerts
+        def fs(path, used, total=100, read_only=False):
+            return {'mount_points': [{'path': path, 'read_only': read_only}], 'used_bytes': used, 'total_bytes': total}
+        def value(rows, elapsed=0, **group):
+            storage = {'state': 'ok', 'stale_after_ms': 90000, 'observation': {'id': 1, 'data_age_ms': 0},
+                       'data': {'filesystems': rows}, **group}
+            return _observation_alerts({'storage': storage}, elapsed)['filesystem_percent']
+        rows = [fs('/', 99), fs('/home', 40), fs('/data', 96), fs('/opt/image', 100, read_only=True), fs('/x', None, None), None]
+        self.assertEqual(value(rows), 96.0)
+        self.assertEqual(value(rows, state='partial'), 96.0)
+        self.assertIsNone(value(rows, 90001))
+        self.assertIsNone(value(rows[:1]))
+        self.assertIsNone(value(None))
+        self.assertIsNone(value([{'mount_points': 'x', 'used_bytes': 5, 'total_bytes': 0}]))
+        # Without its own thresholds the rule uses the Agent's filesystem levels; core freshness does not gate it.
+        engine = AlertEngine(validate_rules({'rules':[dict(id='fs', condition='filesystem_percent', duration_seconds=0)]}), self.history)
+        node = dict(self.node, filesystem_percent=96.0, data_current=False, levels={'filesystem': [80.0, 90.0]})
+        engine.evaluate([node]); engine.evaluate([node])
+        state = engine._states[(NODE_ID, 'fs')]
+        self.assertEqual((state['state'], state['severity'], state['thresholds_from']), ('Active', 'critical', 'agent'))
 
     def test_low_conditions(self):
         rules = validate_rules({'rules':[dict(id='batt', condition='battery_percent', warning=20, critical=10, hysteresis=5,
